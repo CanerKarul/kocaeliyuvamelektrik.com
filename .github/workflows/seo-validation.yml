@@ -61,7 +61,48 @@ jobs:
                   home, re.DOTALL
               )
           ]
-          business = next(x for x in structured if x.get("@type") == "Electrician")
+          business, = [x for x in structured if "Electrician" in x.get("@type", [])]
+          domain = "https://kocaeliyuvamelektrik.com/"
+          assert set(business["@type"]) == {"Electrician", "LocalBusiness", "Organization"}
+          assert business["@id"] == domain + "#business"
+          assert business["url"] == domain
+          assert business["telephone"] == "+905327113677"
+          assert business["logo"] == domain + "assets/yuvam-elektrik-logo.svg"
+          service_schema = next(
+              node for node in map(json.loads, re.findall(
+                  r'<script type="application/ld\+json">(.*?)</script>', fault, re.DOTALL
+              )) if node.get("@type") == "Service"
+          )
+          assert service_schema["provider"]["@id"] == business["@id"]
+
+          for page_path in ("", "sikca-sorulan-sorular/"):
+              page = (root / page_path / "index.html").read_text(encoding="utf-8")
+              faq, = [node for node in map(json.loads, re.findall(
+                  r'<script type="application/ld\+json">(.*?)</script>', page, re.DOTALL
+              )) if node.get("@type") == "FAQPage"]
+              assert faq["url"] == domain + page_path
+              assert faq["about"]["@id"] == business["@id"]
+              visible = [tuple(map(unescape, pair)) for pair in re.findall(
+                  r'<details><summary>(.*?)</summary><p>(.*?)</p></details>', page, re.DOTALL
+              )]
+              marked = [(item["name"], item["acceptedAnswer"]["text"]) for item in faq["mainEntity"]]
+              assert visible and marked == visible, "FAQPage must match the visible questions and answers"
+
+          from urllib.robotparser import RobotFileParser
+          robots = (root / "robots.txt").read_text(encoding="utf-8")
+          crawler_rules = RobotFileParser()
+          crawler_rules.parse(robots.splitlines())
+          for agent in ("OAI-SearchBot", "Claude-SearchBot", "PerplexityBot"):
+              assert f"User-agent: {agent}" in robots and crawler_rules.can_fetch(agent, domain)
+          assert crawler_rules.can_fetch("Googlebot", domain)
+          assert crawler_rules.site_maps() == [domain + "sitemap.xml"]
+          llms = (root / "llms.txt").read_text(encoding="utf-8")
+          assert llms.startswith("# " + business["name"] + "\n")
+          assert "0532 711 36 77" in llms
+          llms_links = re.findall(r'\]\((https://[^)]+)\)', llms)
+          assert {domain, domain + "iletisim/", domain + "sikca-sorulan-sorular/"} <= set(llms_links)
+          assert all(url.startswith(domain) and (root / url.removeprefix(domain) / "index.html").is_file() for url in llms_links)
+
           area_names = [area.get("name", "") for area in business["areaServed"]]
           assert "İzmit Merkez, İzmit, Kocaeli, Türkiye" in area_names, "Izmit city service area missing"
           assert not any("Kocaeli Diğer İlçeler" in name for name in area_names), "Conditional district service area must not be asserted as Izmit"

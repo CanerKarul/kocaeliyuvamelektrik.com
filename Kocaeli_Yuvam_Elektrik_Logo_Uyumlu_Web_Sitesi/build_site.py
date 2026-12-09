@@ -19,6 +19,8 @@ DOMAIN = CONFIG.get('alan_adi','').strip().rstrip('/')
 PUBLISHED = bool(PHONE and DOMAIN)
 BRAND = CONFIG.get('isletme_adi','Yuvam Elektrik')
 PHONE_MISSING = not bool(PHONE)
+HOME_FAQS = FAQS[:6]
+FAQ_PATH = 'sikca-sorulan-sorular/'
 
 SEO_SERVICE_DESCRIPTIONS = {
     'elektrik-ariza-tespiti-ve-tamiri': 'İzmit, Alikahya, Yuvam Akarca ve Yahya Kaptan’da 7/24 elektrik arıza tespiti ve yerinde tamir. Günün her saati bize ulaşabilirsiniz.',
@@ -121,20 +123,60 @@ def shared_footer(prefix):
 
 def schema_org(kind='local',service=None):
     # Hizmet bölgesi işletmesi: müşterilere açık olmayan eski dükkânın sokak adresini yayımlamayız.
-    base={"@context":"https://schema.org","@type":"Electrician","name":BRAND,"description":"İzmit, Alikahya ve Yuvam Akarca çevresinde ev ve iş yerlerine yerinde elektrik arıza, tesisat ve montaj servisi. İzmit genelinde haftanın 7 günü 24 saat yerinde elektrik arıza, bakım ve montaj hizmeti.","areaServed":[{"@type":"Place","name":n+", İzmit, Kocaeli, Türkiye"} for n,_ in REGIONS if n != "Kocaeli Diğer İlçeler"],"address":{"@type":"PostalAddress","addressLocality":"İzmit","addressRegion":"Kocaeli","addressCountry":"TR"}}
+    base = {
+        '@context': 'https://schema.org',
+        '@type': ['Electrician', 'LocalBusiness', 'Organization'],
+        'name': BRAND,
+        'alternateName': 'Yuvam Elektrik',
+        'description': 'İzmit’te ev ve iş yerlerine 7/24 yerinde elektrik arıza, tesisat, bakım ve montaj hizmeti.',
+        'areaServed': [
+            {'@type': 'Place', 'name': name + ', İzmit, Kocaeli, Türkiye'}
+            for name, _ in REGIONS if name != 'Kocaeli Diğer İlçeler'
+        ],
+        'address': {
+            '@type': 'PostalAddress',
+            'addressLocality': 'İzmit',
+            'addressRegion': 'Kocaeli',
+            'addressCountry': 'TR',
+        },
+    }
     # Kullanıcı tarafından doğrulanan yeni çalışma düzeni: haftanın her günü 24 saat.
     base["openingHoursSpecification"]=[
         {"@type":"OpeningHoursSpecification",
          "dayOfWeek":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],
          "opens":"00:00","closes":"23:59"}
     ]
-    if DOMAIN: base['url']=DOMAIN+'/'
+    if DOMAIN:
+        base.update({
+            '@id': f'{DOMAIN}/#business',
+            'url': f'{DOMAIN}/',
+            'logo': f'{DOMAIN}/assets/yuvam-elektrik-logo.svg',
+        })
     base['sameAs']=[GBP_MAPS_URL]
     base['hasMap']=GBP_MAPS_URL
     if PHONE: base['telephone']=PHONE
     if kind=='service' and service:
         return {"@context":"https://schema.org","@type":"Service","name":service['name'],"description":service['lead'],"provider":{k:v for k,v in base.items() if k!='@context'},"areaServed":{"@type":"Place","name":"İzmit, Kocaeli, Türkiye"}}
     return base
+
+def faq_schema(faqs, page_path):
+    data = {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        'inLanguage': 'tr',
+        'mainEntity': [
+            {
+                '@type': 'Question',
+                'name': question,
+                'acceptedAnswer': {'@type': 'Answer', 'text': answer},
+            }
+            for question, answer in faqs
+        ],
+    }
+    if DOMAIN:
+        data['url'] = f'{DOMAIN}/{page_path}'
+        data['about'] = {'@id': f'{DOMAIN}/#business'}
+    return data
 
 def seo_breadcrumbs(relpath, page_title, canonical):
     """BreadcrumbList uses actual site navigation instead of URL-only labels."""
@@ -163,7 +205,12 @@ def make_page(path,title,description,body,active=None,schema=None):
     relpath=str(path).replace('index.html','').replace('\\','/')
     canonical=f'{DOMAIN}/{relpath}' if DOMAIN else None
     crumb=seo_breadcrumbs(relpath,title,canonical)
-    crumb_json=json.dumps(crumb,ensure_ascii=False).replace('</', '<\\/') if crumb else ''
+    structured_data = schema if isinstance(schema, list) else [schema]
+    schema_tags = []
+    for node in [*structured_data, crumb]:
+        if node:
+            data = json.dumps(node, ensure_ascii=False).replace('</', '<\\/')
+            schema_tags.append(f'<script type="application/ld+json">{data}</script>')
     head='\n'.join([
        '<!doctype html><html lang="tr"><head><meta charset="utf-8">',
        '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -181,8 +228,7 @@ def make_page(path,title,description,body,active=None,schema=None):
        f'<link rel="icon" type="image/svg+xml" href="{prefix}assets/favicon.svg">',
        f'<meta property="og:url" content="{e(canonical)}">' if canonical else '',
        f'<link rel="stylesheet" href="{prefix}assets/site.css">',
-       f'<script type="application/ld+json">{json.dumps(schema,ensure_ascii=False).replace("</", "<\\/")}</script>' if schema else '',
-       f'<script type="application/ld+json">{crumb_json}</script>' if crumb_json else '',
+       *schema_tags,
        '</head><body>'
     ])
     output=head+shared_header(prefix,active)+body.replace('___ROOT___',prefix)+shared_footer(prefix)+'</body></html>'
@@ -215,7 +261,7 @@ def homepage():
     reg=''.join(f'<span class="region-chip">{e(n)}</span>' for n,_ in REGIONS)
     bcards=''.join(f'<a class="blog-card" href="___ROOT___blog/{b["slug"]}/"><span class="eyebrow"><span class="dot"></span>FAYDALI BİLGİ</span><h3>{e(b["title"])}</h3><p>{e(b["intro"])}</p><span class="text-link">Yazıyı oku {icon("arrow",16)}</span></a>' for b in BLOGS[:2])
     hero=f'''<section class="hero"><div class="container hero-grid"><div class="hero-copy"><div class="eyebrow"><span class="dot"></span>{e(HC['hero_eyebrow'])}</div><h1>{e(HC['hero_title'])}</h1><p class="lead">{e(HC['hero_text'])}</p><div class="hero-actions">{btn('0532 711 36 77 · Hemen Ara',phone_href('___ROOT___'),'btn-primary btn-lg',svg='phone')}{btn('Hizmetleri İncele','___ROOT___hizmetler/','btn-outline btn-lg',svg='arrow')}</div><div class="micro-info"><span><b class="small-check">✓</b> İzmit’te yerinde servis</span><span><b class="small-check">✓</b> Ev ve iş yeri</span><span><b class="small-check">✓</b> 7/24 yerinde servis</span></div></div><div class="hero-visual"><div class="circuit"></div><div class="hero-visual-content"><div class="hero-visual-header"><span class="hero-visual-label">KOCAELİ • İZMİT</span><span class="hero-alert"><b class="live-dot"></b> 7/24 SERVİS</span></div><div class="hero-logo-card"><img src="___ROOT___assets/yuvam-elektrik-logo.svg?v=20261115-r2" alt="Kocaeli Yuvam Elektrik logosu" width="400" height="277" fetchpriority="high"></div><div class="hero-visual-contact"><div><small>DOĞRUDAN ELEKTRİK USTASINA ULAŞIN</small><strong>0532 711 36 77</strong></div><a href="{phone_href('___ROOT___')}" aria-label="Yuvam Elektrik'i telefonla ara">{icon('phone',21)}</a></div></div></div></div></section>''' 
-    return hero+f'''<section class="section section-white"><div class="container simple-page prose"><h2>İzmit’te 7/24 elektrikçi ve yerinde arıza servisi</h2><p>Kocaeli Yuvam Elektrik olarak yıllardır İzmit’te elektrik arıza, tesisat, sigorta, priz ve aydınlatma işleriyle ilgileniyoruz. Yuvam Akarca, Alikahya ve Yahya Kaptan başta olmak üzere evinize, apartmanınıza veya iş yerinize geliyoruz; fiziksel dükkânda müşteri kabul etmiyoruz.</p><p><strong>Çalışma saatlerimiz:</strong> Pazartesi–Pazar, günün 24 saati. <strong>Yerinde servis:</strong> Elektrik arıza, bakım ve montaj için 7/24 bize ulaşabilirsiniz; müdahale planını işin türüne ve bulunduğunuz adrese göre görüşüyoruz.</p><p>Evde elektrik kesintisi, sürekli atan sigorta, ısınan priz veya çalışmayan aydınlatma gibi sorunlarda doğru kontrol için <a href="___ROOT___hizmetler/elektrik-ariza-tespiti-ve-tamiri/">İzmit elektrik arıza tespiti ve tamiri</a> hizmetimizi inceleyin. <a href="___ROOT___hizmetler/sigorta-ve-kacak-akim-rolesi/">Sigorta ve kaçak akım rölesi kontrolü</a> hakkında da bilgi alabilirsiniz.</p><p>Komşularınızda elektrik varken yalnızca sizin dairenizde kesinti yaşanıyorsa <a href="___ROOT___blog/komsularda-elektrik-var-evde-yok/">komşularda elektrik varken evde kesinti rehberimizi</a> okuyun. Kablo veya elektrik panosuna müdahale etmeyin; acil bir tehlikede güvenli yere çıkıp 112’yi arayın.</p><p><strong>Ustanızla doğrudan görüşün:</strong> Bayram Canseven’e <a href="{e(phone_href('___ROOT___'))}">0532 711 36 77</a> numarasından ulaşabilirsiniz. Daha önce hizmet almış müşterilerin değerlendirmelerini <a href="{GBP_MAPS_URL}" target="_blank" rel="noopener noreferrer">Google Haritalar’daki işletme profilimizden</a> inceleyebilirsiniz.</p></div></section><section class="section section-soft"><div class="container simple-page prose"><h2>İzmit’te elektrikçi çağırmadan önce hangi bilgileri hazırlamalısınız?</h2><p>Arıza için aradığınızda tehlikeli bir işlem yapmanıza gerek yok. Sorunun yalnızca tek bir prizde, bir odada, dairenin tamamında veya binanın ortak alanlarında görülüp görülmediğini güvenli bir noktadan anlatmanız ilk değerlendirmeye yardımcı olur.</p><ul><li><strong>Arıza veya elektrik kesintisi:</strong> Sorunun ne zaman başladığını, sigorta atması ya da olağan dışı bir koku olup olmadığını belirtin. <a href="___ROOT___hizmetler/elektrik-ariza-tespiti-ve-tamiri/">Elektrik arıza tespiti ve tamiri</a> hizmetimizden bilgi alın.</li><li><strong>Sigorta ve kaçak akım rölesi:</strong> Koruma elemanı sürekli devreyi kapatıyorsa tekrar tekrar açmayın. <a href="___ROOT___hizmetler/sigorta-ve-kacak-akim-rolesi/">Sigorta ve kaçak akım rölesi kontrolü</a> için arayın.</li><li><strong>Planlı montaj:</strong> Priz, anahtar, avize veya aydınlatma montajı için ürünün türünü ve işin yapılacağı bölümü tarif edin. <a href="___ROOT___hizmetler/">Tüm elektrik hizmetlerini</a> inceleyin.</li></ul><p>Yuvam Akarca, Alikahya, Yahya Kaptan ve İzmit genelinde telefonla doğrudan Bayram Canseven’e ulaşabilirsiniz. Her gün 24 saat hizmet veriyoruz; ziyaret ve müdahale zamanını bulunduğunuz mahalleye, işin türüne ve müsaitliğe göre birlikte netleştiriyoruz.</p><p><strong>Güvenlik:</strong> Duman, yangın veya elektrik çarpması şüphesinde alandan uzaklaşın ve 112’yi arayın. Elektrik panosu ve açık kablolara müdahale etmeyin.</p></div></section><section class="section section-white"><div class="container">{section_head('Hızlı çözüm','Hangi konuda elektrikçi arıyorsunuz?','En sık karşılaşılan taleplerden birini seçin ya da bizi doğrudan arayın.')}<div class="issue-grid">{issues}</div></div></section><section class="section"><div class="container">{section_head('Hizmetlerimiz','İzmit’te elektrik işleriniz için tek iletişim noktası.','Arızadan montaja, tesisattan haberleşme sistemlerine kadar sunduğumuz hizmetler.')}{cards(SERVICES[:8])}<div style="margin-top:24px">{btn('Tüm Hizmetleri Gör','___ROOT___hizmetler/','btn-outline',svg='arrow')}</div></div></section><section class="section section-white"><div class="container">{section_head('Nasıl ilerliyoruz?','Telefon edin, ihtiyacınızı birlikte netleştirelim.') }<div class="step-grid">{step_h}</div></div></section><section class="section section-soft"><div class="container about-grid"><div><span class="eyebrow"><span class="dot"></span>YUVAM ELEKTRİK HAKKINDA</span><h2>{e(HC['about_title'])}</h2><p class="lead">{e(HC['about_text'])}</p><div class="check-grid"><div class="check-item"><b>✓</b> Yerel hizmet odağı</div><div class="check-item"><b>✓</b> Farklı elektrik işlerinde destek</div><div class="check-item"><b>✓</b> İşin kapsamını önceden görüşme</div><div class="check-item"><b>✓</b> Telefonla doğrudan iletişim</div></div><a href="___ROOT___hakkimizda/" class="text-link">Hakkımızda daha fazla bilgi {icon('arrow',16)}</a></div><div class="about-panel"><span>YUVAM AKARCA / ALİKAHYA</span><h3>Uzağı aramayın. Önce mahallenizdeki elektrik ustasına sorun.</h3><p>İzmit’te evinize, apartmanınıza veya iş yerinize uygun hizmeti telefonla görüşelim.</p></div></div></section><section class="section"><div class="container">{section_head('Ticari ve kurumsal işler','İş yerinizin elektrik altyapısı için de yanınızdayız.','Fabrika, şantiye, restoran ve diğer ticari işletmelerde pano, bakım, kompanzasyon ve kamera sistemi taleplerinizi değerlendiriyoruz.')}{cards(SERVICES[16:])}</div></section><section class="section section-white"><div class="container">{section_head('Hizmet bölgeleri','Yuvam Akarca ve Alikahya çevresinde yanınızdayız.','Alikahya ve Yahya Kaptan başta olmak üzere İzmit genelinde elektrik arıza, bakım ve montaj hizmetleri sunuyoruz.')}<div class="region-grid">{reg}</div><p class="region-note">İzmit genelinde hizmet veriyoruz. Kocaeli’nin diğer ilçelerindeki işler için konum, kapsam ve servis uygunluğunu telefonda görüşebilirsiniz.</p><a class="text-link" href="___ROOT___hizmet-bolgeleri/">Hizmet alanını incele {icon('arrow',16)}</a></div></section><section class="section section-soft"><div class="container">{section_head('Fiyatlandırma','Elektrik işlerinde fiyat nasıl belirleniyor?')}<p style="max-width:870px;color:#526779">{e(HC['price_text'])}</p>{btn('İşiniz İçin Ön Bilgi Alın',phone_href('___ROOT___'),'btn-primary',svg='phone')}</div></section><section class="section section-white"><div class="container">{section_head('Sık sorulan sorular','Aramadan önce merak edilenler')}{faq_html(FAQS[:6])}<div style="margin-top:20px"><a class="text-link" href="___ROOT___sikca-sorulan-sorular/">Tüm soruları görüntüle {icon('arrow',16)}</a></div></div></section><section class="section"><div class="container">{section_head('Bilgi köşesi','Elektrik hakkında faydalı bilgiler') }<div class="blog-grid">{bcards}</div></div></section><section class="section section-white"><div class="container">{contact_banner()}</div></section>'''
+    return hero+f'''<section class="section section-white"><div class="container simple-page prose"><h2>İzmit’te 7/24 elektrikçi ve yerinde arıza servisi</h2><p>Kocaeli Yuvam Elektrik olarak yıllardır İzmit’te elektrik arıza, tesisat, sigorta, priz ve aydınlatma işleriyle ilgileniyoruz. Yuvam Akarca, Alikahya ve Yahya Kaptan başta olmak üzere evinize, apartmanınıza veya iş yerinize geliyoruz; fiziksel dükkânda müşteri kabul etmiyoruz.</p><p><strong>Çalışma saatlerimiz:</strong> Pazartesi–Pazar, günün 24 saati. <strong>Yerinde servis:</strong> Elektrik arıza, bakım ve montaj için 7/24 bize ulaşabilirsiniz; müdahale planını işin türüne ve bulunduğunuz adrese göre görüşüyoruz.</p><p>Evde elektrik kesintisi, sürekli atan sigorta, ısınan priz veya çalışmayan aydınlatma gibi sorunlarda doğru kontrol için <a href="___ROOT___hizmetler/elektrik-ariza-tespiti-ve-tamiri/">İzmit elektrik arıza tespiti ve tamiri</a> hizmetimizi inceleyin. <a href="___ROOT___hizmetler/sigorta-ve-kacak-akim-rolesi/">Sigorta ve kaçak akım rölesi kontrolü</a> hakkında da bilgi alabilirsiniz.</p><p>Komşularınızda elektrik varken yalnızca sizin dairenizde kesinti yaşanıyorsa <a href="___ROOT___blog/komsularda-elektrik-var-evde-yok/">komşularda elektrik varken evde kesinti rehberimizi</a> okuyun. Kablo veya elektrik panosuna müdahale etmeyin; acil bir tehlikede güvenli yere çıkıp 112’yi arayın.</p><p><strong>Ustanızla doğrudan görüşün:</strong> Bayram Canseven’e <a href="{e(phone_href('___ROOT___'))}">0532 711 36 77</a> numarasından ulaşabilirsiniz. Daha önce hizmet almış müşterilerin değerlendirmelerini <a href="{GBP_MAPS_URL}" target="_blank" rel="noopener noreferrer">Google Haritalar’daki işletme profilimizden</a> inceleyebilirsiniz.</p></div></section><section class="section section-soft"><div class="container simple-page prose"><h2>İzmit’te elektrikçi çağırmadan önce hangi bilgileri hazırlamalısınız?</h2><p>Arıza için aradığınızda tehlikeli bir işlem yapmanıza gerek yok. Sorunun yalnızca tek bir prizde, bir odada, dairenin tamamında veya binanın ortak alanlarında görülüp görülmediğini güvenli bir noktadan anlatmanız ilk değerlendirmeye yardımcı olur.</p><ul><li><strong>Arıza veya elektrik kesintisi:</strong> Sorunun ne zaman başladığını, sigorta atması ya da olağan dışı bir koku olup olmadığını belirtin. <a href="___ROOT___hizmetler/elektrik-ariza-tespiti-ve-tamiri/">Elektrik arıza tespiti ve tamiri</a> hizmetimizden bilgi alın.</li><li><strong>Sigorta ve kaçak akım rölesi:</strong> Koruma elemanı sürekli devreyi kapatıyorsa tekrar tekrar açmayın. <a href="___ROOT___hizmetler/sigorta-ve-kacak-akim-rolesi/">Sigorta ve kaçak akım rölesi kontrolü</a> için arayın.</li><li><strong>Planlı montaj:</strong> Priz, anahtar, avize veya aydınlatma montajı için ürünün türünü ve işin yapılacağı bölümü tarif edin. <a href="___ROOT___hizmetler/">Tüm elektrik hizmetlerini</a> inceleyin.</li></ul><p>Yuvam Akarca, Alikahya, Yahya Kaptan ve İzmit genelinde telefonla doğrudan Bayram Canseven’e ulaşabilirsiniz. Her gün 24 saat hizmet veriyoruz; ziyaret ve müdahale zamanını bulunduğunuz mahalleye, işin türüne ve müsaitliğe göre birlikte netleştiriyoruz.</p><p><strong>Güvenlik:</strong> Duman, yangın veya elektrik çarpması şüphesinde alandan uzaklaşın ve 112’yi arayın. Elektrik panosu ve açık kablolara müdahale etmeyin.</p></div></section><section class="section section-white"><div class="container">{section_head('Hızlı çözüm','Hangi konuda elektrikçi arıyorsunuz?','En sık karşılaşılan taleplerden birini seçin ya da bizi doğrudan arayın.')}<div class="issue-grid">{issues}</div></div></section><section class="section"><div class="container">{section_head('Hizmetlerimiz','İzmit’te elektrik işleriniz için tek iletişim noktası.','Arızadan montaja, tesisattan haberleşme sistemlerine kadar sunduğumuz hizmetler.')}{cards(SERVICES[:8])}<div style="margin-top:24px">{btn('Tüm Hizmetleri Gör','___ROOT___hizmetler/','btn-outline',svg='arrow')}</div></div></section><section class="section section-white"><div class="container">{section_head('Nasıl ilerliyoruz?','Telefon edin, ihtiyacınızı birlikte netleştirelim.') }<div class="step-grid">{step_h}</div></div></section><section class="section section-soft"><div class="container about-grid"><div><span class="eyebrow"><span class="dot"></span>YUVAM ELEKTRİK HAKKINDA</span><h2>{e(HC['about_title'])}</h2><p class="lead">{e(HC['about_text'])}</p><div class="check-grid"><div class="check-item"><b>✓</b> Yerel hizmet odağı</div><div class="check-item"><b>✓</b> Farklı elektrik işlerinde destek</div><div class="check-item"><b>✓</b> İşin kapsamını önceden görüşme</div><div class="check-item"><b>✓</b> Telefonla doğrudan iletişim</div></div><a href="___ROOT___hakkimizda/" class="text-link">Hakkımızda daha fazla bilgi {icon('arrow',16)}</a></div><div class="about-panel"><span>YUVAM AKARCA / ALİKAHYA</span><h3>Uzağı aramayın. Önce mahallenizdeki elektrik ustasına sorun.</h3><p>İzmit’te evinize, apartmanınıza veya iş yerinize uygun hizmeti telefonla görüşelim.</p></div></div></section><section class="section"><div class="container">{section_head('Ticari ve kurumsal işler','İş yerinizin elektrik altyapısı için de yanınızdayız.','Fabrika, şantiye, restoran ve diğer ticari işletmelerde pano, bakım, kompanzasyon ve kamera sistemi taleplerinizi değerlendiriyoruz.')}{cards(SERVICES[16:])}</div></section><section class="section section-white"><div class="container">{section_head('Hizmet bölgeleri','Yuvam Akarca ve Alikahya çevresinde yanınızdayız.','Alikahya ve Yahya Kaptan başta olmak üzere İzmit genelinde elektrik arıza, bakım ve montaj hizmetleri sunuyoruz.')}<div class="region-grid">{reg}</div><p class="region-note">İzmit genelinde hizmet veriyoruz. Kocaeli’nin diğer ilçelerindeki işler için konum, kapsam ve servis uygunluğunu telefonda görüşebilirsiniz.</p><a class="text-link" href="___ROOT___hizmet-bolgeleri/">Hizmet alanını incele {icon('arrow',16)}</a></div></section><section class="section section-soft"><div class="container">{section_head('Fiyatlandırma','Elektrik işlerinde fiyat nasıl belirleniyor?')}<p style="max-width:870px;color:#526779">{e(HC['price_text'])}</p>{btn('İşiniz İçin Ön Bilgi Alın',phone_href('___ROOT___'),'btn-primary',svg='phone')}</div></section><section class="section section-white"><div class="container">{section_head('Sık sorulan sorular','Aramadan önce merak edilenler')}{faq_html(HOME_FAQS)}<div style="margin-top:20px"><a class="text-link" href="___ROOT___sikca-sorulan-sorular/">Tüm soruları görüntüle {icon('arrow',16)}</a></div></div></section><section class="section"><div class="container">{section_head('Bilgi köşesi','Elektrik hakkında faydalı bilgiler') }<div class="blog-grid">{bcards}</div></div></section><section class="section section-white"><div class="container">{contact_banner()}</div></section>'''
 
 def service_page(s):
     # Anlamlı konu bağlantıları: kullanıcıyı aynı kategorideki diğer işlere götürür.
@@ -307,10 +353,35 @@ def write_editorial_document():
      '## 14. Kaynak ve özgünlük notu','','Örnek site hizmet başlıkları için incelendi: https://www.uygarelektrikci.com/ . Metinler özgün yazılmıştır; örnek sitenin telifli metinleri kopyalanmamıştır. Mahalle kapsamı için İzmit Belediyesi ve yerel kamu kaynakları kontrol edilmiştir. Google’ın mobil uyumluluk ve işletme profili rehberleri temel alınmıştır.'])
     (ROOT/'YUVAM_ELEKTRIK_TUM_WEB_ICERIKLERI.md').write_text('\n'.join(md),encoding='utf-8')
 
+def llms_text():
+    return textwrap.dedent(f'''\
+        # {BRAND}
+
+        > İzmit’te ev, apartman ve iş yerlerine 7/24 yerinde elektrik arıza, tesisat, bakım ve montaj hizmeti.
+
+        Yuvam Akarca, Alikahya ve Yahya Kaptan başta olmak üzere İzmit genelinde hizmet veriyoruz. Kocaeli’nin diğer ilçeleri için servis uygunluğunu telefonla görüşüyoruz.
+
+        Servis talebi için {VISIBLE_PHONE} numarasından günün her saati ulaşabilirsiniz. Ziyaret planı konuma, işin kapsamına ve müsaitliğe göre görüşülür.
+
+        ## Hizmet ve iletişim
+
+        - [Ana sayfa]({DOMAIN}/): İşletmenin tanıtımı ve yerinde servis bilgileri.
+        - [Hizmetler]({DOMAIN}/hizmetler/): Arıza tespiti, elektrik tesisatı, pano, priz, aydınlatma ve diğer hizmetler.
+        - [Elektrik arıza tespiti ve tamiri]({DOMAIN}/hizmetler/elektrik-ariza-tespiti-ve-tamiri/): İzmit’te yerinde arıza servisi ve fiyatlandırma bilgisi.
+        - [Hizmet bölgeleri]({DOMAIN}/hizmet-bolgeleri/): Yerinde servis kapsamı.
+        - [Sık sorulan sorular]({DOMAIN}/{FAQ_PATH}): Arıza, montaj, fiyatlandırma ve ziyaret planlaması.
+        - [İletişim]({DOMAIN}/iletisim/): Telefon, çalışma saatleri ve işletme profili.
+        ''')
+
 def build():
     if (SITE/'hizmetler').exists(): shutil.rmtree(SITE/'hizmetler')
     paths=[]
-    paths.append(make_page(Path('index.html'), 'İzmit Elektrikçi | 7/24 Elektrik Arıza – Yuvam Elektrik', 'İzmit, Alikahya, Yuvam Akarca ve Yahya Kaptan’da ev ve iş yerlerine 7/24 elektrik arıza, bakım, priz, avize ve tesisat servisi. Hemen arayın.',homepage(),'home',schema_org()))
+    paths.append(make_page(
+        Path('index.html'),
+        'İzmit Elektrikçi | 7/24 Elektrik Arıza – Yuvam Elektrik',
+        'İzmit, Alikahya, Yuvam Akarca ve Yahya Kaptan’da ev ve iş yerlerine 7/24 elektrik arıza, bakım, priz, avize ve tesisat servisi. Hemen arayın.',
+        homepage(), 'home', [schema_org(), faq_schema(HOME_FAQS, '')],
+    ))
     serv_body=page_heading('HİZMETLERİMİZ','Elektrik arızasından montaja, aradığınız hizmet burada.','İzmit’te ev ve iş yerlerine haftanın 7 günü 24 saat yerinde elektrik arıza, bakım, montaj ve tesisat servisi. Günün her saati arayın; servis planını görüşelim.')+f'''<section class="section section-white"><div class="container"><h2>Elektrik arıza, bakım ve montaj hizmetleri</h2><div class="service-filter"><label class="sr-only" for="serviceFilter">Hizmetlerde ara</label><input id="serviceFilter" type="search" data-service-filter placeholder="Örn. priz, avize, uydu, sigorta..." autocomplete="off"><small>Hizmeti yazarak hızlıca bulun.</small></div>{cards(SERVICES[:16])}<div style="margin:35px 0 20px">{section_head('Kurumsal hizmetler','Ticari işletmeler için elektrik çözümlerimiz')}</div>{cards(SERVICES[16:])}<p class="no-result" data-no-results>Bu aramayla eşleşen hizmet bulunamadı. Yine de ihtiyacınız için bizi arayabilirsiniz.</p></div></section><section class="section"><div class="container">{contact_banner()}</div></section>'''
     paths.append(make_page(Path('hizmetler/index.html'),'Elektrik Hizmetleri | İzmit – Yuvam Elektrik','İzmit’te elektrik arızası, priz ve avize montajı, elektrik panosu, sigorta, diafon, uydu, kamera ve kablolama hizmetlerini inceleyin.',serv_body,'services'))
     for s in SERVICES:
@@ -321,7 +392,12 @@ def build():
     paths.append(make_page(Path('iletisim/index.html'),'İletişim | Yuvam Elektrik İzmit','Bayram Canseven – Yuvam Elektrik: 0532 711 36 77. İzmit ve çevresinde haftanın her günü 24 saat elektrik arıza, bakım ve montaj servisi.',contact,'contact'))
     paths.append(make_page(Path('gizlilik/index.html'),'Gizlilik Bilgilendirmesi | Yuvam Elektrik','Kocaeli Yuvam Elektrik web sitesinde iletişim taleplerinin işlenmesi, çerezler ve kişisel verilerin korunması hakkında bilgilendirme.',privacy))
     faq=page_heading('SIK SORULAN SORULAR','Elektrik hizmetlerimiz hakkında merak edilenler','Hizmet alanı, arıza, montaj, fiyatlandırma ve ziyaret planlamasına ilişkin kısa yanıtlar.')+f'<section class="section section-white"><div class="container faq-page">{faq_html(FAQS)}</div></section><section class="section"><div class="container">{contact_banner()}</div></section>'
-    paths.append(make_page(Path('sikca-sorulan-sorular/index.html'),'Sık Sorulan Sorular | İzmit Yuvam Elektrik','Yuvam Elektrik’in İzmit’te sunduğu elektrik arıza, montaj, fiyat ve hizmet bölgesi konularında sık sorulan sorular.',faq))
+    paths.append(make_page(
+        Path(FAQ_PATH) / 'index.html',
+        'Sık Sorulan Sorular | İzmit Yuvam Elektrik',
+        'Yuvam Elektrik’in İzmit’te sunduğu elektrik arıza, montaj, fiyat ve hizmet bölgesi konularında sık sorulan sorular.',
+        faq, schema=faq_schema(FAQS, FAQ_PATH),
+    ))
     blogs_h=''.join(f'<a class="blog-card" href="___ROOT___blog/{b["slug"]}/"><span class="eyebrow"><span class="dot"></span>FAYDALI BİLGİ</span><h3>{e(b["title"])}</h3><p>{e(b["intro"])}</p><span class="text-link">Yazıyı oku {icon("arrow",16)}</span></a>' for b in BLOGS)
     blog=page_heading('ELEKTRİK REHBERİ','Ev ve iş yerleri için faydalı elektrik bilgileri','Elektrik arızası belirtileri ve doğru hizmet seçimiyle ilgili kısa, anlaşılır rehberler.')+f'<section class="section section-white"><div class="container"><h2>Elektrik arızası ve güvenli kullanım rehberleri</h2><div class="blog-grid">{blogs_h}</div></div></section>'
     paths.append(make_page(Path('blog/index.html'),'Elektrik Rehberi | İzmit Yuvam Elektrik','Sigorta arızası, priz ısınması, avize montajı ve diafon sorunları için Yuvam Elektrik blog yazılarını inceleyin.',blog,'blog'))
@@ -334,10 +410,21 @@ def build():
     if PUBLISHED:
         locs=''.join(f'  <url><loc>{xml_escape(DOMAIN+"/"+p.replace("index.html", ""))}</loc></url>\n' for p in paths)
         (SITE/'sitemap.xml').write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+locs+'</urlset>\n',encoding='utf-8')
-        (SITE/'robots.txt').write_text(f'User-agent: *\nAllow: /\nSitemap: {DOMAIN}/sitemap.xml\n',encoding='utf-8')
+        (SITE/'robots.txt').write_text(
+            'User-agent: *\nAllow: /\n\n'
+            '# Yapay zekâ arama tarayıcıları\n'
+            'User-agent: OAI-SearchBot\n'
+            'User-agent: Claude-SearchBot\n'
+            'User-agent: PerplexityBot\n'
+            'Allow: /\n\n'
+            f'Sitemap: {DOMAIN}/sitemap.xml\n',
+            encoding='utf-8',
+        )
+        (SITE/'llms.txt').write_text(llms_text(), encoding='utf-8')
     else:
         (SITE/'robots.txt').write_text('User-agent: *\nDisallow: /\n# Önizleme: telefon ve alan adı eklenince dosyaları yeniden oluşturun.\n',encoding='utf-8')
         if (SITE/'sitemap.xml').exists(): (SITE/'sitemap.xml').unlink()
+        (SITE/'llms.txt').unlink(missing_ok=True)
     write_editorial_document()
     print(f'Olusturuldu: {len(paths)} HTML sayfasi; hizmetler: {len(SERVICES)}; blog: {len(BLOGS)}; yayina hazir: {PUBLISHED}')
 
