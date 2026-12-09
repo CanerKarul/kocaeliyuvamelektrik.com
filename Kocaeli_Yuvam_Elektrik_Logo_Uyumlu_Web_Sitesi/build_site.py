@@ -16,6 +16,7 @@ PHONE = CONFIG.get('telefon_uluslararasi','').strip()
 WHATSAPP = CONFIG.get('whatsapp_uluslararasi','').strip() # Bilinmeyen WhatsApp hattı otomatik varsayılmaz.
 VISIBLE_PHONE = CONFIG.get('telefon_gorunen','').strip() or 'Telefon numarası eklenecek'
 DOMAIN = CONFIG.get('alan_adi','').strip().rstrip('/')
+BUSINESS_ID = f'{DOMAIN}/#business' if DOMAIN else None
 PUBLISHED = bool(PHONE and DOMAIN)
 BRAND = CONFIG.get('isletme_adi','Yuvam Elektrik')
 PHONE_MISSING = not bool(PHONE)
@@ -121,14 +122,30 @@ def shared_footer(prefix):
     one_col = ' style="grid-template-columns:1fr"' if not WHATSAPP else ''
     return f'''<footer class="footer"><div class="container"><div class="footer-cols"><div>{site_logo(prefix)}<p>İzmit’te Alikahya ve Yahya Kaptan başta olmak üzere elektrik arıza, bakım, onarım, montaj ve taahhüt hizmetleri.</p><p>Her gün 24 saat elektrik arıza, bakım ve montaj için yerinde servis. Gece ve gündüz arayın; müdahale planını konum ve işin kapsamına göre görüşelim.</p></div><div><h3>Yuvam Elektrik</h3><nav class="footer-links" aria-label="Alt menü"><a href="{prefix}hakkimizda/">Hakkımızda</a><a href="{prefix}hizmetler/">Tüm Hizmetler</a><a href="{prefix}hizmet-bolgeleri/">Hizmet Bölgeleri</a><a href="{prefix}blog/">Faydalı Bilgiler</a><a href="{prefix}sikca-sorulan-sorular/">Sık Sorulan Sorular</a><a href="{prefix}gizlilik/">Gizlilik Bilgilendirmesi</a></nav></div><div><h3>İletişim</h3><div class="footer-links"><span>Bayram Canseven</span><a href="{e(fphone)}">{e(VISIBLE_PHONE)}</a><a href="{GBP_MAPS_URL}" target="_blank" rel="noopener noreferrer">Google Haritalar’da işletme profilimiz</a><a href="{GBP_REVIEW_URL}" target="_blank" rel="noopener noreferrer">Hizmet aldıysanız değerlendirme bırakın</a><span>{e(CONFIG.get('konum','Alikahya Fatih Mah. Yuvam Akarca Toplu Konutları, İzmit / Kocaeli'))}</span><span>{e(CONFIG.get('calisma_saatleri',''))}</span>{wa_footer}</div></div></div><div class="footer-bottom"><span>© Yuvam Elektrik • İzmit, Kocaeli</span><span>Elektrik tesisatına yetkisiz müdahale etmeyin.</span></div></div></footer><div class="mobile-action-bar" aria-label="Hızlı iletişim"{one_col}>{btn('0532 711 36 77 • Telefonla Ara',fphone,svg='phone')}{wa_mobile}</div><script src="{prefix}assets/site.js" defer></script>'''
 
-def schema_org(kind='local',service=None):
-    # Hizmet bölgesi işletmesi: müşterilere açık olmayan eski dükkânın sokak adresini yayımlamayız.
-    base = {
+def organization_schema():
+    data = {
         '@context': 'https://schema.org',
-        '@type': ['Electrician', 'LocalBusiness', 'Organization'],
+        '@type': 'Organization',
         'name': BRAND,
         'alternateName': 'Yuvam Elektrik',
         'description': 'İzmit’te ev ve iş yerlerine 7/24 yerinde elektrik arıza, tesisat, bakım ve montaj hizmeti.',
+        'sameAs': [GBP_MAPS_URL],
+    }
+    if BUSINESS_ID:
+        data.update({
+            '@id': BUSINESS_ID,
+            'url': f'{DOMAIN}/',
+            'logo': f'{DOMAIN}/assets/yuvam-elektrik-logo.svg',
+        })
+    if PHONE:
+        data['telephone'] = PHONE
+    return data
+
+def local_business_schema(organization):
+    # The service-area business does not receive customers at a street address.
+    return {
+        **organization,
+        '@type': 'LocalBusiness',
         'areaServed': [
             {'@type': 'Place', 'name': name + ', İzmit, Kocaeli, Türkiye'}
             for name, _ in REGIONS if name != 'Kocaeli Diğer İlçeler'
@@ -139,25 +156,26 @@ def schema_org(kind='local',service=None):
             'addressRegion': 'Kocaeli',
             'addressCountry': 'TR',
         },
+        'openingHoursSpecification': [{
+            '@type': 'OpeningHoursSpecification',
+            'dayOfWeek': ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+            'opens': '00:00',
+            'closes': '23:59',
+        }],
+        'hasMap': GBP_MAPS_URL,
     }
-    # Kullanıcı tarafından doğrulanan yeni çalışma düzeni: haftanın her günü 24 saat.
-    base["openingHoursSpecification"]=[
-        {"@type":"OpeningHoursSpecification",
-         "dayOfWeek":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],
-         "opens":"00:00","closes":"23:59"}
-    ]
-    if DOMAIN:
-        base.update({
-            '@id': f'{DOMAIN}/#business',
-            'url': f'{DOMAIN}/',
-            'logo': f'{DOMAIN}/assets/yuvam-elektrik-logo.svg',
-        })
-    base['sameAs']=[GBP_MAPS_URL]
-    base['hasMap']=GBP_MAPS_URL
-    if PHONE: base['telephone']=PHONE
-    if kind=='service' and service:
-        return {"@context":"https://schema.org","@type":"Service","name":service['name'],"description":service['lead'],"provider":{k:v for k,v in base.items() if k!='@context'},"areaServed":{"@type":"Place","name":"İzmit, Kocaeli, Türkiye"}}
-    return base
+
+def service_schema(service, local_business):
+    provider = {key: value for key, value in local_business.items() if key != '@context'}
+    provider['@type'] = 'Electrician'
+    return {
+        '@context': 'https://schema.org',
+        '@type': 'Service',
+        'name': service['name'],
+        'description': service['lead'],
+        'provider': provider,
+        'areaServed': {'@type': 'Place', 'name': 'İzmit, Kocaeli, Türkiye'},
+    }
 
 def faq_schema(faqs, page_path):
     data = {
@@ -173,9 +191,9 @@ def faq_schema(faqs, page_path):
             for question, answer in faqs
         ],
     }
-    if DOMAIN:
+    if BUSINESS_ID:
         data['url'] = f'{DOMAIN}/{page_path}'
-        data['about'] = {'@id': f'{DOMAIN}/#business'}
+        data['about'] = {'@id': BUSINESS_ID}
     return data
 
 def seo_breadcrumbs(relpath, page_title, canonical):
@@ -376,16 +394,23 @@ def llms_text():
 def build():
     if (SITE/'hizmetler').exists(): shutil.rmtree(SITE/'hizmetler')
     paths=[]
+    organization = organization_schema()
+    local_business = local_business_schema(organization)
+    business_nodes = [local_business]
+    if BUSINESS_ID:
+        # Standalone types share one identifier so JSON-LD consumers see one business.
+        electrician = {'@context': 'https://schema.org', '@id': BUSINESS_ID, '@type': 'Electrician'}
+        business_nodes = [organization, local_business, electrician]
     paths.append(make_page(
         Path('index.html'),
         'İzmit Elektrikçi | 7/24 Elektrik Arıza – Yuvam Elektrik',
         'İzmit, Alikahya, Yuvam Akarca ve Yahya Kaptan’da ev ve iş yerlerine 7/24 elektrik arıza, bakım, priz, avize ve tesisat servisi. Hemen arayın.',
-        homepage(), 'home', [schema_org(), faq_schema(HOME_FAQS, '')],
+        homepage(), 'home', [*business_nodes, faq_schema(HOME_FAQS, '')],
     ))
     serv_body=page_heading('HİZMETLERİMİZ','Elektrik arızasından montaja, aradığınız hizmet burada.','İzmit’te ev ve iş yerlerine haftanın 7 günü 24 saat yerinde elektrik arıza, bakım, montaj ve tesisat servisi. Günün her saati arayın; servis planını görüşelim.')+f'''<section class="section section-white"><div class="container"><h2>Elektrik arıza, bakım ve montaj hizmetleri</h2><div class="service-filter"><label class="sr-only" for="serviceFilter">Hizmetlerde ara</label><input id="serviceFilter" type="search" data-service-filter placeholder="Örn. priz, avize, uydu, sigorta..." autocomplete="off"><small>Hizmeti yazarak hızlıca bulun.</small></div>{cards(SERVICES[:16])}<div style="margin:35px 0 20px">{section_head('Kurumsal hizmetler','Ticari işletmeler için elektrik çözümlerimiz')}</div>{cards(SERVICES[16:])}<p class="no-result" data-no-results>Bu aramayla eşleşen hizmet bulunamadı. Yine de ihtiyacınız için bizi arayabilirsiniz.</p></div></section><section class="section"><div class="container">{contact_banner()}</div></section>'''
     paths.append(make_page(Path('hizmetler/index.html'),'Elektrik Hizmetleri | İzmit – Yuvam Elektrik','İzmit’te elektrik arızası, priz ve avize montajı, elektrik panosu, sigorta, diafon, uydu, kamera ve kablolama hizmetlerini inceleyin.',serv_body,'services'))
     for s in SERVICES:
-        paths.append(make_page(Path('hizmetler')/s['slug']/'index.html',SEO_TITLE_OVERRIDES.get(s['slug'],s['name']+' | İzmit – Yuvam Elektrik'),SEO_SERVICE_DESCRIPTIONS.get(s['slug'],s['lead']),service_page(s),'services',schema_org('service',s)))
+        paths.append(make_page(Path('hizmetler')/s['slug']/'index.html',SEO_TITLE_OVERRIDES.get(s['slug'],s['name']+' | İzmit – Yuvam Elektrik'),SEO_SERVICE_DESCRIPTIONS.get(s['slug'],s['lead']),service_page(s),'services',service_schema(s, local_business)))
     about,regions,contact,privacy=other_page()
     paths.append(make_page(Path('hakkimizda/index.html'),'Hakkımızda | İzmit Yuvam Elektrik','Yuvam Elektrik İzmit Alikahya’da. Bayram Canseven: 0532 711 36 77. Alikahya ve Yahya Kaptan başta olmak üzere İzmit genelinde elektrik hizmetleri.',about,'about'))
     paths.append(make_page(Path('hizmet-bolgeleri/index.html'),'Hizmet Bölgeleri | Yuvam Akarca ve Alikahya Elektrikçi','Yuvam Elektrik Alikahya ve Yahya Kaptan başta olmak üzere İzmit’in tamamında hizmet sunar; Kocaeli genelinde planlı ticari işler için arayın.',regions,'regions'))

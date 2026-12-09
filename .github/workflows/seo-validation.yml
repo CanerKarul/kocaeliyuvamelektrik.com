@@ -61,19 +61,25 @@ jobs:
                   home, re.DOTALL
               )
           ]
-          business, = [x for x in structured if "Electrician" in x.get("@type", [])]
           domain = "https://kocaeliyuvamelektrik.com/"
-          assert set(business["@type"]) == {"Electrician", "LocalBusiness", "Organization"}
-          assert business["@id"] == domain + "#business"
-          assert business["url"] == domain
-          assert business["telephone"] == "+905327113677"
-          assert business["logo"] == domain + "assets/yuvam-elektrik-logo.svg"
+          organization, = [node for node in structured if node.get("@type") == "Organization"]
+          business, = [node for node in structured if node.get("@type") == "LocalBusiness"]
+          electrician, = [node for node in structured if node.get("@type") == "Electrician"]
+          assert organization["@id"] == business["@id"] == electrician["@id"] == domain + "#business"
+          for node in (organization, business):
+              assert node["name"] == "Kocaeli Yuvam Elektrik"
+              assert node["alternateName"] == "Yuvam Elektrik"
+              assert node["url"] == domain
+              assert node["telephone"] == "+905327113677"
+              assert node["logo"] == domain + "assets/yuvam-elektrik-logo.svg"
+              assert node["sameAs"] == ["https://www.google.com/maps?cid=17157529544399427815"]
           service_schema = next(
               node for node in map(json.loads, re.findall(
                   r'<script type="application/ld\+json">(.*?)</script>', fault, re.DOTALL
               )) if node.get("@type") == "Service"
           )
           assert service_schema["provider"]["@id"] == business["@id"]
+          assert service_schema["provider"]["@type"] == "Electrician"
 
           for page_path in ("", "sikca-sorulan-sorular/"):
               page = (root / page_path / "index.html").read_text(encoding="utf-8")
